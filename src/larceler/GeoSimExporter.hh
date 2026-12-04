@@ -6,6 +6,8 @@
 //---------------------------------------------------------------------------//
 #pragma once
 
+#include <ostream>
+#include <string>
 #include <TTree.h>
 #include <art/Framework/Core/EDAnalyzer.h>
 #include <canvas/Utilities/InputTag.h>
@@ -44,6 +46,18 @@ class GeoSimExporter : public art::EDAnalyzer
             fhicl::Name("SimulationLabel"),
             fhicl::Comment(R"(SimEnergyDeposit event tag)")};
 
+        fhicl::Atom<std::string> JsonlOutputFilename{
+            fhicl::Name("JsonlOutputFilename"),
+            fhicl::Comment(R"(Jsonl output filename)")};
+
+        fhicl::Atom<bool> ExportOpDetIds{
+            fhicl::Name("ExportOpDetIds"),
+            fhicl::Comment(R"(Export optical detector ID/position map)")};
+
+        fhicl::Atom<bool> ExportJsonl{
+            fhicl::Name("ExportJsonl"),
+            fhicl::Comment(R"(Export SimEnergyDeposit data in JSONL format)")};
+
         fhicl::Atom<int> MaxEdepsPerEvent{
             fhicl::Name{"MaxEdepsPerEvent"},
             fhicl::Comment{R"(Maximum to write per event)"},
@@ -71,11 +85,18 @@ class GeoSimExporter : public art::EDAnalyzer
 
   private:
     // Fcl input data
-    art::InputTag sim_tag_;
-    int max_edeps_{};
+    art::InputTag sim_tag_;  // SimEnergyDeposit tag (e.g. "IonAndScint")
+    std::string jsonl_filename_;  // Jsonl output file name
+    bool export_opdet_ids_;  // Export optical detector [ID, position] map
+    bool export_jsonl_;  // Export SimEnergyDeposit data in JSONL format
+    int max_edeps_{};  // Max number of SimEnergyDeposits per event (0 = all)
 
     TTree* sim_tree_;  // TTree with sim::SimEnergyDeposit data
     SimEnergyDepositData sim_edep_data_;  // TBranch reference data
+    std::ofstream jsonl_output_;  // SimEnergyDeposit JSONL output file
+
+    // Export Optical detector information
+    void write_opdet_tree();
 
     // Clear SimEnergyDepositData vectors
     void clear();

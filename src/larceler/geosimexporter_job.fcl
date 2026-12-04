@@ -13,8 +13,8 @@ services.message.destinations.console.threshold: "INFO"
 # Set up root output filename and geometry
 services:
 {
-    TFileService: { fileName: "larsim-dune-data.root" }
-    Geometry: @local::dune10kt_1x2x6_v1_geo
+    TFileService: { fileName: "%ifb-exporter.root" }
+    Geometry: @local::dune10kt_1x2x6_geo
 }
 
 # Set up analyzer execution

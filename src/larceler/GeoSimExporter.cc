@@ -6,6 +6,7 @@
 //---------------------------------------------------------------------------//
 #include "GeoSimExporter.hh"
 
+#include <TFile.h>
 #include <art/Framework/Principal/Event.h>
 #include <art/Framework/Principal/Handle.h>
 #include <art/Framework/Principal/Run.h>
@@ -18,6 +19,7 @@
 #include <larcorealg/Geometry/OpDetGeo.h>
 #include <lardataobj/Simulation/SimEnergyDeposit.h>
 #include <messagefacility/MessageLogger/MessageLogger.h>
+#include <nlohmann/json.hpp>
 
 #include "corecel/Assert.hh"
 #include "corecel/cont/Range.hh"
@@ -31,39 +33,15 @@ namespace celeritas
 GeoSimExporter::GeoSimExporter(Parameters const& config)
     : art::EDAnalyzer{config}
     , sim_tag_{config().SimulationLabel()}
+    , jsonl_filename_{config().JsonlOutputFilename()}
+    , export_opdet_ids_{config().ExportOpDetIds()}
+    , export_jsonl_{config().ExportJsonl()}
     , max_edeps_(config().MaxEdepsPerEvent())
 {
-    // TTree and ROOT file writing is done automatically by the TFileService
-    art::ServiceHandle<art::TFileService const> tfs;
-
-    // Geometry information
-    auto* det_info = tfs->make<TTree>("detector_info", "detector_info");
-
-    auto const* geo = lar::providerFrom<geo::Geometry>();
-    CELER_ASSERT(geo);  // art checks this already
-    std::string name = geo->DetectorName();
-
-    det_info->Branch("name", &name);
-    det_info->Fill();
-
-    auto* geo_data = tfs->make<TTree>("optical_detectors", "optical_detectors");
-    std::array<double, 3> pos;
-    std::string info;
-    geo_data->Branch("pos", &pos);
-    geo_data->Branch("info", &info);
-
-    for (auto i : range(geo->NOpDets()))
+    if (export_opdet_ids_)
     {
-        auto const& opdet = geo->OpDetGeoFromOpDet(i);
-        auto const& center = opdet.GetCenter();
-
-        info = opdet.OpDetInfo(/* indent = */ "", /* verbosity = */ 1);
-        pos = {center.x(), center.y(), center.z()};
-        geo_data->Fill();
+        this->write_opdet_tree();
     }
-
-    mf::LogInfo("GeoSimExporterModule")
-        << "Saved detector information to root file";
 }
 
 //---------------------------------------------------------------------------//
@@ -74,30 +52,34 @@ void GeoSimExporter::beginJob()
 {
     // TTree and ROOT file writing is done automatically by the TFileService
     art::ServiceHandle<art::TFileService const> tfs;
-
     sim_tree_ = tfs->make<TTree>("sim_energy_deposits", "sim_energy_deposits");
 
-#define GSDE_CREATE_SIM_BRANCH(MEMBER) \
+#define GSE_CREATE_SIM_BRANCH(MEMBER) \
     sim_tree_->Branch(#MEMBER, &sim_edep_data_.MEMBER);
 
     // Branch names mimic sim::SimEnergyDeposit class getters
-    GSDE_CREATE_SIM_BRANCH(NumPhotons);
-    GSDE_CREATE_SIM_BRANCH(NumElectrons);
-    GSDE_CREATE_SIM_BRANCH(ScintYieldRatio);
-    GSDE_CREATE_SIM_BRANCH(Energy);
-    GSDE_CREATE_SIM_BRANCH(Time);
-    GSDE_CREATE_SIM_BRANCH(StartX);
-    GSDE_CREATE_SIM_BRANCH(StartY);
-    GSDE_CREATE_SIM_BRANCH(StartZ);
-    GSDE_CREATE_SIM_BRANCH(EndX);
-    GSDE_CREATE_SIM_BRANCH(EndY);
-    GSDE_CREATE_SIM_BRANCH(EndZ);
-    GSDE_CREATE_SIM_BRANCH(StartT);
-    GSDE_CREATE_SIM_BRANCH(EndT);
-    GSDE_CREATE_SIM_BRANCH(TrackID);
-    GSDE_CREATE_SIM_BRANCH(PdgCode);
+    GSE_CREATE_SIM_BRANCH(NumPhotons);
+    GSE_CREATE_SIM_BRANCH(NumElectrons);
+    GSE_CREATE_SIM_BRANCH(ScintYieldRatio);
+    GSE_CREATE_SIM_BRANCH(Energy);
+    GSE_CREATE_SIM_BRANCH(Time);
+    GSE_CREATE_SIM_BRANCH(StartX);
+    GSE_CREATE_SIM_BRANCH(StartY);
+    GSE_CREATE_SIM_BRANCH(StartZ);
+    GSE_CREATE_SIM_BRANCH(EndX);
+    GSE_CREATE_SIM_BRANCH(EndY);
+    GSE_CREATE_SIM_BRANCH(EndZ);
+    GSE_CREATE_SIM_BRANCH(StartT);
+    GSE_CREATE_SIM_BRANCH(EndT);
+    GSE_CREATE_SIM_BRANCH(TrackID);
+    GSE_CREATE_SIM_BRANCH(PdgCode);
 
-#undef GSDE_CREATE_SIM_BRANCH
+#undef GSE_CREATE_SIM_BRANCH
+
+    if (export_jsonl_)
+    {
+        jsonl_output_.open(jsonl_filename_.c_str(), std::ios::out);
+    }
 }
 
 //---------------------------------------------------------------------------//
@@ -137,36 +119,72 @@ void GeoSimExporter::analyze(art::Event const& e)
                                  : (max_edeps_ > edeps_size) ? edeps_size
                                                              : max_edeps_;
 
-#define GSDE_GET(MEMBER) sim_edep_data_.MEMBER->push_back(edep.MEMBER());
+    nlohmann::json event;
+    if (export_jsonl_)
+    {
+        event["event_id"] = e.event();
+        event["edeps"] = nlohmann::json::array();
+    }
+
+#define GSE_GET(MEMBER) sim_edep_data_.MEMBER->push_back(edep.MEMBER());
 
     for (int i = 0; i < num_edeps_stored; i++)
     {
         auto const& edep = (*energy_deps)[i];
 
-        GSDE_GET(NumPhotons);
-        GSDE_GET(NumElectrons);
-        GSDE_GET(ScintYieldRatio);
-        GSDE_GET(Energy);
-        GSDE_GET(Time);
-        GSDE_GET(StartX);
-        GSDE_GET(StartY);
-        GSDE_GET(StartZ);
-        GSDE_GET(EndX);
-        GSDE_GET(EndY);
-        GSDE_GET(EndZ);
-        GSDE_GET(StartT);
-        GSDE_GET(EndT);
-        GSDE_GET(TrackID);
-        GSDE_GET(PdgCode);
+        GSE_GET(NumPhotons);
+        GSE_GET(NumElectrons);
+        GSE_GET(ScintYieldRatio);
+        GSE_GET(Energy);
+        GSE_GET(Time);
+        GSE_GET(StartX);
+        GSE_GET(StartY);
+        GSE_GET(StartZ);
+        GSE_GET(EndX);
+        GSE_GET(EndY);
+        GSE_GET(EndZ);
+        GSE_GET(StartT);
+        GSE_GET(EndT);
+        GSE_GET(TrackID);
+        GSE_GET(PdgCode);
+
+        if (export_jsonl_)
+        {
+            auto json_edep = nlohmann::json{
+                {"NumPhotons", edep.NumPhotons()},
+                {"NumElectrons", edep.NumElectrons()},
+                {"ScintYieldRatio", edep.ScintYieldRatio()},
+                {"Energy", edep.Energy()},
+                {"Time", edep.Time()},
+                {"StartX", edep.StartX()},
+                {"StartY", edep.StartY()},
+                {"StartZ", edep.StartZ()},
+                {"EndX", edep.EndX()},
+                {"EndY", edep.EndY()},
+                {"EndZ", edep.EndZ()},
+                {"StartT", edep.StartT()},
+                {"EndT", edep.EndT()},
+                {"TrackID", edep.TrackID()},
+                {"PdgCode", edep.PdgCode()},
+            };
+            event["edeps"].push_back(json_edep);
+        }
     }
 
-    sim_tree_->Fill();
-
-    mf::LogInfo("GeoSimExporterModule")
-        << "Wrote " << num_edeps_stored
-        << " SimEnergyDeposition object(s) to ROOT file";
-
 #undef GSDE_GET
+
+    std::string log_msg = "Wrote " + std::to_string(num_edeps_stored)
+                          + " SimEnergyDeposition object(s) to ROOT";
+
+    sim_tree_->Fill();
+    if (export_jsonl_)
+    {
+        jsonl_output_ << event.dump() << "\n";
+        jsonl_output_.flush();
+        log_msg += " and JSONL";
+    }
+
+    mf::LogInfo("GeoSimExporterModule") << log_msg;
 }
 
 //---------------------------------------------------------------------------//
@@ -175,25 +193,62 @@ void GeoSimExporter::analyze(art::Event const& e)
  */
 void GeoSimExporter::clear()
 {
-#define GSDE_CLEAR(MEMBER) sim_edep_data_.MEMBER->clear();
+#define GSE_CLEAR(MEMBER) sim_edep_data_.MEMBER->clear();
 
-    GSDE_CLEAR(NumPhotons);
-    GSDE_CLEAR(NumElectrons);
-    GSDE_CLEAR(ScintYieldRatio);
-    GSDE_CLEAR(Energy);
-    GSDE_CLEAR(Time);
-    GSDE_CLEAR(StartX);
-    GSDE_CLEAR(StartY);
-    GSDE_CLEAR(StartZ);
-    GSDE_CLEAR(EndX);
-    GSDE_CLEAR(EndY);
-    GSDE_CLEAR(EndZ);
-    GSDE_CLEAR(StartT);
-    GSDE_CLEAR(EndT);
-    GSDE_CLEAR(TrackID);
-    GSDE_CLEAR(PdgCode);
+    GSE_CLEAR(NumPhotons);
+    GSE_CLEAR(NumElectrons);
+    GSE_CLEAR(ScintYieldRatio);
+    GSE_CLEAR(Energy);
+    GSE_CLEAR(Time);
+    GSE_CLEAR(StartX);
+    GSE_CLEAR(StartY);
+    GSE_CLEAR(StartZ);
+    GSE_CLEAR(EndX);
+    GSE_CLEAR(EndY);
+    GSE_CLEAR(EndZ);
+    GSE_CLEAR(StartT);
+    GSE_CLEAR(EndT);
+    GSE_CLEAR(TrackID);
+    GSE_CLEAR(PdgCode);
 
-#undef GSDE_CLEAR
+#undef GSE_CLEAR
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Write optical detector ID and position information to a ROOT TTree.
+ */
+void GeoSimExporter::write_opdet_tree()
+{
+    // TTree and ROOT file writing is done automatically by the TFileService
+    art::ServiceHandle<art::TFileService const> tfs;
+    auto* det_info = tfs->make<TTree>("detector_info", "detector_info");
+
+    auto const* geo = lar::providerFrom<geo::Geometry>();
+    CELER_ASSERT(geo);  // art checks this already
+    std::string name = geo->DetectorName();
+
+    det_info->Branch("name", &name);
+    det_info->Fill();
+
+    auto* geo_data = tfs->make<TTree>("optical_detectors", "optical_detectors");
+    std::array<double, 3> pos;
+    std::string info;
+    geo_data->Branch("pos", &pos);
+    geo_data->Branch("info", &info);
+
+    for (auto i : range(geo->NOpDets()))
+    {
+        auto const& opdet = geo->OpDetGeoFromOpDet(i);
+        auto const& center = opdet.GetCenter();
+
+        info = opdet.OpDetInfo(/* indent = */ "", /* verbosity = */ 1);
+        pos = {center.x(), center.y(), center.z()};
+        geo_data->Fill();
+    }
+
+    mf::LogInfo("GeoSimExporterModule")
+        << "Saved detector information to root file";
 }
 
 //---------------------------------------------------------------------------//
