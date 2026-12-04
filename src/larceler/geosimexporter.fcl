@@ -7,10 +7,10 @@ BEGIN_PROLOG
 GeoSimExporter:
 {
     module_type: GeoSimExporter
-    JsonlOutputFilename: "geosimexporter.jsonl" # Output JSONL filename
+    JsonOutputFilename: "geosimexporter.json" # Output JSON filename
     SimulationLabel: "IonAndScint"
     ExportOpDetIds: false # Export optical detector [ID, position] map
-    ExportJsonl: true # Also export SimEnergyDeposit data in JSONL format
+    ExportJson: true # Also export SimEnergyDeposit data in JSON format
     MaxEdepsPerEvent: 10 # Use <= 0 to store all energy deposits
 }
 

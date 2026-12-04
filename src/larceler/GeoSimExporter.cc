@@ -7,6 +7,7 @@
 #include "GeoSimExporter.hh"
 
 #include <TFile.h>
+#include <art/Framework/Core/FileBlock.h>
 #include <art/Framework/Principal/Event.h>
 #include <art/Framework/Principal/Handle.h>
 #include <art/Framework/Principal/Run.h>
@@ -33,9 +34,8 @@ namespace celeritas
 GeoSimExporter::GeoSimExporter(Parameters const& config)
     : art::EDAnalyzer{config}
     , sim_tag_{config().SimulationLabel()}
-    , jsonl_filename_{config().JsonlOutputFilename()}
     , export_opdet_ids_{config().ExportOpDetIds()}
-    , export_jsonl_{config().ExportJsonl()}
+    , export_json_{config().ExportJson()}
     , max_edeps_(config().MaxEdepsPerEvent())
 {
     if (export_opdet_ids_)
@@ -75,10 +75,27 @@ void GeoSimExporter::beginJob()
     GSE_CREATE_SIM_BRANCH(PdgCode);
 
 #undef GSE_CREATE_SIM_BRANCH
+}
 
-    if (export_jsonl_)
+//---------------------------------------------------------------------------//
+/*!
+ * Use art callback function to match the json output filename with the
+ * \c TFileService.fileName definition.
+ */
+void GeoSimExporter::respondToOpenInputFile(art::FileBlock const& fb)
+{
+    if (!json_output_.is_open())
     {
-        jsonl_output_.open(jsonl_filename_.c_str(), std::ios::out);
+        auto const input_file = fb.fileName();
+        std::filesystem::path input_path{input_file};
+        auto const json_filename = input_path.stem().string()
+                                   + "-exporter.json";
+        json_output_.open(json_filename, std::ios::out);
+        if (!json_output_)
+        {
+            throw cet::exception("GeoSimExporter")
+                << "Unable to open JSON output: " << json_filename;
+        }
     }
 }
 
@@ -120,7 +137,7 @@ void GeoSimExporter::analyze(art::Event const& e)
                                                              : max_edeps_;
 
     nlohmann::json event;
-    if (export_jsonl_)
+    if (export_json_)
     {
         event["event_id"] = e.event();
         event["edeps"] = nlohmann::json::array();
@@ -148,7 +165,7 @@ void GeoSimExporter::analyze(art::Event const& e)
         GSE_GET(TrackID);
         GSE_GET(PdgCode);
 
-        if (export_jsonl_)
+        if (export_json_)
         {
             auto json_edep = nlohmann::json{
                 {"NumPhotons", edep.NumPhotons()},
@@ -177,11 +194,11 @@ void GeoSimExporter::analyze(art::Event const& e)
                           + " SimEnergyDeposition object(s) to ROOT";
 
     sim_tree_->Fill();
-    if (export_jsonl_)
+    if (export_json_)
     {
-        jsonl_output_ << event.dump() << "\n";
-        jsonl_output_.flush();
-        log_msg += " and JSONL";
+        json_output_ << event.dump() << "\n";
+        json_output_.flush();
+        log_msg += " and JSON";
     }
 
     mf::LogInfo("GeoSimExporterModule") << log_msg;

@@ -46,17 +46,13 @@ class GeoSimExporter : public art::EDAnalyzer
             fhicl::Name("SimulationLabel"),
             fhicl::Comment(R"(SimEnergyDeposit event tag)")};
 
-        fhicl::Atom<std::string> JsonlOutputFilename{
-            fhicl::Name("JsonlOutputFilename"),
-            fhicl::Comment(R"(Jsonl output filename)")};
-
         fhicl::Atom<bool> ExportOpDetIds{
             fhicl::Name("ExportOpDetIds"),
             fhicl::Comment(R"(Export optical detector ID/position map)")};
 
-        fhicl::Atom<bool> ExportJsonl{
-            fhicl::Name("ExportJsonl"),
-            fhicl::Comment(R"(Export SimEnergyDeposit data in JSONL format)")};
+        fhicl::Atom<bool> ExportJson{
+            fhicl::Name("ExportJson"),
+            fhicl::Comment(R"(Export SimEnergyDeposit data in JSON format)")};
 
         fhicl::Atom<int> MaxEdepsPerEvent{
             fhicl::Name{"MaxEdepsPerEvent"},
@@ -83,17 +79,19 @@ class GeoSimExporter : public art::EDAnalyzer
     // Export simulation data from input file
     void analyze(art::Event const& event) override;
 
+    // Set the json output filename to match TFileService.fileName
+    void respondToOpenInputFile(art::FileBlock const& fb) override;
+
   private:
     // Fcl input data
     art::InputTag sim_tag_;  // SimEnergyDeposit tag (e.g. "IonAndScint")
-    std::string jsonl_filename_;  // Jsonl output file name
     bool export_opdet_ids_;  // Export optical detector [ID, position] map
-    bool export_jsonl_;  // Export SimEnergyDeposit data in JSONL format
+    bool export_json_;  // Export SimEnergyDeposit data in JSON format
     int max_edeps_{};  // Max number of SimEnergyDeposits per event (0 = all)
 
     TTree* sim_tree_;  // TTree with sim::SimEnergyDeposit data
     SimEnergyDepositData sim_edep_data_;  // TBranch reference data
-    std::ofstream jsonl_output_;  // SimEnergyDeposit JSONL output file
+    std::ofstream json_output_;  // SimEnergyDeposit JSON output stream
 
     // Export Optical detector information
     void write_opdet_tree();
